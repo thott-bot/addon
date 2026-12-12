@@ -10,12 +10,13 @@
 **Live character sync, live auction prices and optional in-game AI chat for World of Warcraft: Forever.**
 
 [![Latest release](https://img.shields.io/github/v/release/thott-bot/addon?label=release&style=flat-square&labelColor=15161c&color=9db8ff)](https://github.com/thott-bot/addon/releases/latest)
+[![CurseForge](https://img.shields.io/badge/CurseForge-thott.bot-f16436?style=flat-square&labelColor=15161c)](https://www.curseforge.com/wow/addons/thott-bot)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-9db8ff?style=flat-square&labelColor=15161c)](LICENSE)
 [![Windows and macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-9db8ff?style=flat-square&labelColor=15161c)](#get-started)
 
 <a href="https://thott.bot/addon"><img src=".github/media/addon.avif" width="100%" alt="thott.bot in WoW Forever: an in-game AI conversation that links legendary items, with their tooltips."></a>
 
-**[Download for Windows](https://github.com/thott-bot/addon/releases/latest/download/thott.bot-Windows.zip)** · **[Download for macOS](https://github.com/thott-bot/addon/releases/latest/download/thott.bot-macOS.dmg)** · **[thott.bot MCP](https://thott.bot/ai)**
+**[Download for Windows](https://github.com/thott-bot/addon/releases/latest/download/thott.bot-Windows.zip)** · **[Download for macOS](https://github.com/thott-bot/addon/releases/latest/download/thott.bot-macOS.dmg)** · **[CurseForge](https://www.curseforge.com/wow/addons/thott-bot)** · **[thott.bot MCP](https://thott.bot/ai)**
 
 </div>
 
