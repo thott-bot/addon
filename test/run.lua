@@ -1083,4 +1083,141 @@ local logoutSnap = T.SyncState.Capture(false)
 GetInventoryItemLink, GetInventoryItemID, C_Container = origInvLink, origInvID, origContainer
 check("empty logout capture preserves prior equipped and bags", logoutSnap and #logoutSnap.equipped == 1 and #logoutSnap.bags == 1)
 
+-- Reagent bag (bag 5) is included in bags and never scanned into bank; bank starts at BankBag_1 (6..11)
+;(function()
+local savedNumTotal, savedNumReagent, savedNumBank, savedBagIndex = NUM_TOTAL_EQUIPPED_BAG_SLOTS, NUM_REAGENTBAG_SLOTS, NUM_BANKBAGSLOTS, Enum.BagIndex
+NUM_TOTAL_EQUIPPED_BAG_SLOTS, NUM_REAGENTBAG_SLOTS, NUM_BANKBAGSLOTS = 5, 1, 6
+Enum.BagIndex = { Bank = -1, Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5, BankBag_1 = 6 }
+local bagContents = {
+    [0] = { { itemID = 6948, stackCount = 1 } },
+    [5] = { { itemID = 3860, stackCount = 20 }, { itemID = 2605, stackCount = 4 } }, -- Mithril Bar & Green Dye in Reagent Bag
+    [-1] = { { itemID = 12360, stackCount = 2 } }, -- Arcanite Bar in main bank
+    [6] = { { itemID = 13468, stackCount = 3 } },  -- Black Lotus in BankBag_1
+    [11] = { { itemID = 17203, stackCount = 1 } }, -- Sulfuron Ingot in BankBag_6 (last bank bag)
+}
+local savedCContainer = C_Container
+C_Container = {
+    GetContainerNumSlots = function(bag) return bagContents[bag] and #bagContents[bag] or 0 end,
+    GetContainerItemInfo = function(bag, slot) return bagContents[bag] and bagContents[bag][slot] or nil end,
+}
+local function hasItem(list, id, count)
+    for _, item in ipairs(list or {}) do
+        if item.id == id and (not count or item.count == count) then return true end
+    end
+    return false
+end
+local rbSnap = T.SyncState.Capture(true)
+check("captureBags includes Reagent Bag (bag 5) items like Mithril Bar and Green Dye",
+    hasItem(rbSnap.bags, 6948, 1) and hasItem(rbSnap.bags, 3860, 20) and hasItem(rbSnap.bags, 2605, 4))
+check("captureBank excludes Reagent Bag (bag 5) and includes BankBag_1 (6) through BankBag_6 (11)",
+    not hasItem(rbSnap.bank, 3860) and hasItem(rbSnap.bank, 12360, 2) and hasItem(rbSnap.bank, 13468, 3) and hasItem(rbSnap.bank, 17203, 1))
+
+-- Modern Character Bank Tabs via C_Bank ignore Warband/Account tabs and Reagent Bag
+local savedCBank, savedBankType = C_Bank, Enum.BankType
+Enum.BankType = { Character = 0, Account = 2 }
+C_Bank = {
+    FetchPurchasedBankTabIDs = function(kind) return kind == 0 and { 6, 7 } or { 12, 13 } end,
+}
+bagContents[7] = { { itemID = 18562, stackCount = 5 } }
+bagContents[12] = { { itemID = 99999, stackCount = 1 } }
+local tabSnap = T.SyncState.Capture(true)
+check("captureBank scans purchased Character Bank Tabs without Warband tabs or Reagent Bag",
+    hasItem(tabSnap.bank, 13468, 3) and hasItem(tabSnap.bank, 18562, 5) and not hasItem(tabSnap.bank, 99999) and not hasItem(tabSnap.bank, 3860))
+C_Bank, Enum.BankType = savedCBank, savedBankType
+
+-- Bank bag edit right before closing the bank is captured before BANKFRAME_CLOSED pushes
+wow.Event("BANKFRAME_OPENED")
+bagContents[6][2] = { itemID = 12800, stackCount = 2 } -- Azerothian Diamond deposited into bank bag
+wow.Event("BAG_UPDATE_DELAYED")
+local logBeforeBank = #wow.log
+wow.Run(25)
+wow.Event("BANKFRAME_CLOSED")
+check("bank bag deposit right before BANKFRAME_CLOSED is captured and pushed",
+    hasItem(thott_bot_chat_sync[rbSnap.key].bank, 12800, 2) and #wow.log > logBeforeBank)
+
+-- Mail capture preserves real stack counts and skips C.O.D. attachments
+local savedInboxNum, savedInboxHeader, savedInboxLink, savedInboxItem = GetInboxNumItems, GetInboxHeaderInfo, GetInboxItemLink, GetInboxItem
+GetInboxNumItems = function() return 2 end
+GetInboxHeaderInfo = function(i)
+    if i == 1 then return nil, nil, "Bankalt", "Mats", 5000, 0 end
+    return nil, nil, "Seller", "COD", 0, 10000
+end
+GetInboxItemLink = function(i, slot)
+    if i == 1 and slot == 1 then return "|cffffffff|Hitem:3860::::::::60:::::::|h[Mithril Bar]|h|r" end
+    if i == 2 and slot == 1 then return "|cffffffff|Hitem:19019::::::::60:::::::|h[Thunderfury]|h|r" end
+end
+GetInboxItem = function(i, slot)
+    if i == 1 and slot == 1 then return "Mithril Bar", 3860, 133217, 20, 1, true end
+    if i == 2 and slot == 1 then return "Thunderfury", 19019, 135340, 1, 5, true end
+end
+wow.Event("MAIL_SHOW")
+local mailEntry = thott_bot_chat_sync[rbSnap.key]
+check("mail capture preserves stacked attachment counts and skips C.O.D. items",
+    mailEntry.mail and mailEntry.mail.money == 5000 and #mailEntry.mail.items == 1 and mailEntry.mail.items[1].id == 3860 and mailEntry.mail.items[1].count == 20)
+wow.Event("MAIL_CLOSED")
+GetInboxNumItems, GetInboxHeaderInfo, GetInboxItemLink, GetInboxItem = savedInboxNum, savedInboxHeader, savedInboxLink, savedInboxItem
+
+-- Auction capture converts timeLeftSeconds into 0..4 band and AUCTION_HOUSE_SHOW queries owned auctions
+local savedAH = C_AuctionHouse
+local ahQueried = false
+C_AuctionHouse = {
+    QueryOwnedAuctions = function() ahQueried = true end,
+    GetNumOwnedAuctions = function() return 1 end,
+    GetOwnedAuctionInfo = function() return { status = 0, itemKey = { itemID = 3860 }, quantity = 10, buyoutAmount = 50000, bidAmount = 0, timeLeftSeconds = 43200 } end,
+}
+wow.Event("AUCTION_HOUSE_SHOW")
+wow.Run(1)
+wow.Event("OWNED_AUCTIONS_UPDATED")
+local aucEntry = thott_bot_chat_sync[rbSnap.key]
+check("AUCTION_HOUSE_SHOW queries owned auctions and converts timeLeftSeconds to band 1..4",
+    ahQueried and aucEntry.auctions and #aucEntry.auctions == 1 and aucEntry.auctions[1].timeLeft == 3)
+wow.Event("AUCTION_HOUSE_CLOSED")
+C_AuctionHouse = savedAH
+
+-- Recipe capture ignores linked/guild trade skills and pushes when player's own recipes update
+local savedTS = C_TradeSkillUI
+local tsLinked = true
+C_TradeSkillUI = {
+    IsTradeSkillLinked = function() return tsLinked end,
+    IsTradeSkillGuild = function() return false end,
+    IsNPCCrafting = function() return false end,
+    GetBaseProfessionInfo = function() return { professionName = "Blacksmithing" } end,
+    GetAllRecipeIDs = function() return { 101 } end,
+    GetRecipeInfo = function() return { learned = true, name = "Lionheart Helm" } end,
+}
+thott_bot_chat_sync[rbSnap.key].recipes = {}
+wow.Event("TRADE_SKILL_SHOW")
+check("recipe capture ignores another player's linked profession", thott_bot_chat_sync[rbSnap.key].recipes.Blacksmithing == nil)
+tsLinked = false
+wow.Run(45)
+local logBeforeRec = #wow.log
+wow.Event("TRADE_SKILL_DATA_SOURCE_CHANGED")
+check("recipe capture records player's own recipes on TRADE_SKILL_DATA_SOURCE_CHANGED and pushes",
+    thott_bot_chat_sync[rbSnap.key].recipes.Blacksmithing and thott_bot_chat_sync[rbSnap.key].recipes.Blacksmithing[1] == "Lionheart Helm" and #wow.log > logBeforeRec)
+C_TradeSkillUI = savedTS
+
+-- Bag change outside bank/mail schedules a debounced auto-sync
+bagContents[5][3] = { itemID = 2840, stackCount = 15 } -- Copper Bar added to Reagent Bag
+wow.Run(25)
+local logBeforeBag = #wow.log
+wow.Event("BAG_UPDATE_DELAYED")
+check("bag change does not spam log synchronously", #wow.log == logBeforeBag)
+wow.Run(35)
+check("bag change auto-syncs after debounce delay", #wow.log > logBeforeBag and hasItem(thott_bot_chat_sync[rbSnap.key].bags, 2840, 15))
+
+-- Prices.AddToTooltip does not apply hovered bag stack count to non-GameTooltip compare/link tooltips
+local savedFoci = GetMouseFoci
+GetMouseFoci = function() return { { count = 20 } } end
+local linkTip = CreateFrame("GameTooltip", "ItemRefTooltip", UIParent)
+linkTip._lines = {}
+function linkTip:AddDoubleLine(left, right) table.insert(self._lines, { left, right }) end
+function linkTip:ClearLines() self._lines = {} self._tbPriceShown = nil end
+T.Prices.AddToTooltip(linkTip, 13468)
+check("Prices does not multiply ItemRefTooltip by hovered bag stack count", #linkTip._lines == 2 and linkTip._lines[1][2]:find("×20:", 1, true) == nil)
+GetMouseFoci = savedFoci
+
+C_Container = savedCContainer
+NUM_TOTAL_EQUIPPED_BAG_SLOTS, NUM_REAGENTBAG_SLOTS, NUM_BANKBAGSLOTS, Enum.BagIndex = savedNumTotal, savedNumReagent, savedNumBank, savedBagIndex
+end)()
+
 print(string.format("ok %d checks", passed))

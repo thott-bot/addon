@@ -143,10 +143,31 @@ local function hoveredStackCount()
     if type(focus.count) == "number" and focus.count > 1 then
         return focus.count
     end
-    if focus.GetBagID and focus.GetID and C_Container and C_Container.GetContainerItemInfo then
-        local ok, bag = pcall(focus.GetBagID, focus)
-        local ok2, slot = pcall(focus.GetID, focus)
-        if ok and ok2 and type(bag) == "number" and type(slot) == "number" then
+    if C_Container and C_Container.GetContainerItemInfo then
+        local bag, slot
+        if focus.GetBankTabID and focus.GetContainerSlotID then
+            local ok, b = pcall(focus.GetBankTabID, focus)
+            local ok2, s = pcall(focus.GetContainerSlotID, focus)
+            if ok and ok2 then
+                bag, slot = b, s
+            end
+        elseif focus.GetBagID and focus.GetID then
+            local ok, b = pcall(focus.GetBagID, focus)
+            local ok2, s = pcall(focus.GetID, focus)
+            if ok and ok2 then
+                bag, slot = b, s
+            end
+        elseif focus.GetID and focus.GetParent then
+            local ok, s = pcall(focus.GetID, focus)
+            local okP, parent = pcall(focus.GetParent, focus)
+            if ok and okP and parent and parent.GetID then
+                local okB, b = pcall(parent.GetID, parent)
+                if okB then
+                    bag, slot = b, s
+                end
+            end
+        end
+        if type(bag) == "number" and type(slot) == "number" then
             local info = C_Container.GetContainerItemInfo(bag, slot)
             if info and info.stackCount and info.stackCount > 1 then
                 return info.stackCount
@@ -191,7 +212,7 @@ function Prices.AddToTooltip(tooltip, itemID, stackCount)
     local m24 = row and row[2] or 0
     local m7 = row and row[3] or 0
     local qty = row and row[4] or 0
-    local count = stackCount or hoveredStackCount()
+    local count = stackCount or (tooltip == GameTooltip and hoveredStackCount() or 1)
     if count < 1 then
         count = 1
     end
@@ -244,9 +265,17 @@ end
 function Prices.Init()
     if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item then
         TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-            if tooltip and data and data.id then
-                Prices.AddToTooltip(tooltip, data.id)
+            if not tooltip or not data or not data.id then
+                return
             end
+            if issecretvalue and issecretvalue(data.id) then
+                return
+            end
+            local count = data.stackCount
+            if issecretvalue and issecretvalue(count) then
+                count = nil
+            end
+            Prices.AddToTooltip(tooltip, data.id, type(count) == "number" and count > 0 and count or nil)
         end)
     else
         local function onSetItem(tooltip)

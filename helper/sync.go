@@ -22,38 +22,59 @@ import (
 )
 
 type syncSnapshot struct {
-	V          int                 `json:"v"`
-	Key        string              `json:"key"`
-	At         int64               `json:"at"`
-	Region     string              `json:"region"`
-	Realm      string              `json:"realm"`
-	Name       string              `json:"name"`
-	Level      int                 `json:"level"`
-	XP         int64               `json:"xp,omitempty"`
-	XPMax      int64               `json:"xpMax,omitempty"`
-	Rested     int64               `json:"rested,omitempty"`
-	Zone       string              `json:"zone,omitempty"`
-	Subzone    string              `json:"subzone,omitempty"`
-	Class      string              `json:"class"`
-	Race       string              `json:"race"`
-	Faction    string              `json:"faction"`
-	Hardcore   bool                `json:"hardcore,omitempty"`
-	Money      int64               `json:"money"`
-	Currencies []syncCurrency      `json:"currencies,omitempty"`
-	Bind       string              `json:"bind,omitempty"`
-	Equipped   []syncItem          `json:"equipped,omitempty"`
-	Talents    []syncTalent        `json:"talents,omitempty"`
-	Bags       []syncItem          `json:"bags,omitempty"`
-	Bank       []syncItem          `json:"bank"`
-	BankAt     int64               `json:"bankAt,omitempty"`
-	Mail       *syncMail           `json:"mail,omitempty"`
-	MailAt     int64               `json:"mailAt,omitempty"`
-	Auctions   []syncAuction       `json:"auctions"`
-	AuctionsAt int64               `json:"auctionsAt,omitempty"`
-	Quests     []syncQuest         `json:"quests,omitempty"`
-	Skills     []syncSkill         `json:"skills,omitempty"`
-	Recipes    syncRecipes         `json:"recipes,omitempty"`
-	Lockouts   []syncLockout       `json:"lockouts,omitempty"`
+	V          int                    `json:"v"`
+	Key        string                 `json:"key"`
+	At         int64                  `json:"at"`
+	Region     string                 `json:"region"`
+	Realm      string                 `json:"realm"`
+	Name       string                 `json:"name"`
+	Level      int                    `json:"level"`
+	XP         int64                  `json:"xp,omitempty"`
+	XPMax      int64                  `json:"xpMax,omitempty"`
+	Rested     int64                  `json:"rested,omitempty"`
+	Zone       string                 `json:"zone,omitempty"`
+	Subzone    string                 `json:"subzone,omitempty"`
+	Class      string                 `json:"class"`
+	Race       string                 `json:"race"`
+	Faction    string                 `json:"faction"`
+	Hardcore   bool                   `json:"hardcore,omitempty"`
+	Money      int64                  `json:"money"`
+	Currencies luaSlice[syncCurrency] `json:"currencies,omitempty"`
+	Bind       string                 `json:"bind,omitempty"`
+	Equipped   luaSlice[syncItem]     `json:"equipped,omitempty"`
+	Talents    luaSlice[syncTalent]   `json:"talents,omitempty"`
+	Bags       luaSlice[syncItem]     `json:"bags,omitempty"`
+	Bank       luaSlice[syncItem]     `json:"bank"`
+	BankAt     int64                  `json:"bankAt,omitempty"`
+	Mail       *syncMail              `json:"mail,omitempty"`
+	MailAt     int64                  `json:"mailAt,omitempty"`
+	Auctions   luaSlice[syncAuction]  `json:"auctions"`
+	AuctionsAt int64                  `json:"auctionsAt,omitempty"`
+	Quests     luaSlice[syncQuest]    `json:"quests,omitempty"`
+	Skills     luaSlice[syncSkill]    `json:"skills,omitempty"`
+	Recipes    syncRecipes            `json:"recipes,omitempty"`
+	Lockouts   luaSlice[syncLockout]  `json:"lockouts,omitempty"`
+}
+
+// luaSlice tolerates an empty Lua table {} which C_EncodingUtil.SerializeJSON encodes as JSON {}.
+type luaSlice[T any] []T
+
+func (s *luaSlice[T]) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = nil
+		return nil
+	}
+	if bytes.Equal(trimmed, []byte("{}")) {
+		*s = luaSlice[T]{}
+		return nil
+	}
+	var list []T
+	if err := json.Unmarshal(trimmed, &list); err != nil {
+		return err
+	}
+	*s = list
+	return nil
 }
 
 // syncRecipes tolerates an empty Lua table {} which luaParser encodes as JSON [].
@@ -79,8 +100,8 @@ type syncTalent struct {
 }
 
 type syncMail struct {
-	Money int64      `json:"money"`
-	Items []syncItem `json:"items,omitempty"`
+	Money int64              `json:"money"`
+	Items luaSlice[syncItem] `json:"items,omitempty"`
 }
 
 type syncAuction struct {
@@ -97,22 +118,22 @@ type syncCurrency struct {
 }
 
 type syncItem struct {
-	Slot   int   `json:"slot,omitempty"`
-	ID     int   `json:"id"`
-	Count  int   `json:"count,omitempty"`
-	Enchant int  `json:"enchant,omitempty"`
-	Suffix int   `json:"suffix,omitempty"`
-	Bonus  []int `json:"bonus,omitempty"`
-	Dur    int   `json:"dur,omitempty"`
-	MaxDur int   `json:"maxDur,omitempty"`
+	Slot    int           `json:"slot,omitempty"`
+	ID      int           `json:"id"`
+	Count   int           `json:"count,omitempty"`
+	Enchant int           `json:"enchant,omitempty"`
+	Suffix  int           `json:"suffix,omitempty"`
+	Bonus   luaSlice[int] `json:"bonus,omitempty"`
+	Dur     int           `json:"dur,omitempty"`
+	MaxDur  int           `json:"maxDur,omitempty"`
 }
 
 type syncQuest struct {
-	ID         int             `json:"id"`
-	Title      string          `json:"title"`
-	Level      int             `json:"level"`
-	Complete   bool            `json:"complete,omitempty"`
-	Objectives []syncObjective `json:"objectives,omitempty"`
+	ID         int                     `json:"id"`
+	Title      string                  `json:"title"`
+	Level      int                     `json:"level"`
+	Complete   bool                    `json:"complete,omitempty"`
+	Objectives luaSlice[syncObjective] `json:"objectives,omitempty"`
 }
 
 type syncObjective struct {
@@ -235,17 +256,17 @@ type syncer struct {
 
 func newSyncer(account *accountStore, onChange func()) *syncer {
 	return &syncer{
-		account:  account,
-		endpoint: thottMCPURL + "/sync",
-		client:   &http.Client{Timeout: 15 * time.Second},
-		now:      time.Now,
-		onChange: onChange,
+		account:     account,
+		endpoint:    thottMCPURL + "/sync",
+		client:      &http.Client{Timeout: 15 * time.Second},
+		now:         time.Now,
+		onChange:    onChange,
 		hashes:      map[string]string{},
 		latestAt:    map[string]int64{},
 		charMarket:  map[string]string{},
 		charAuthMkt: map[string]bool{},
 		chars:       map[string]syncedCharacterSummary{},
-		acct:     accountStatus{BattlenetAvailable: true},
+		acct:        accountStatus{BattlenetAvailable: true},
 	}
 }
 
@@ -642,7 +663,11 @@ func validSnapshot(snap syncSnapshot) bool {
 
 func (s *syncer) uploadRaw(ctx context.Context, raw []byte) {
 	var snap syncSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil || !validSnapshot(snap) {
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		logf("Dropped live sync snapshot: %v", err)
+		return
+	}
+	if !validSnapshot(snap) {
 		return
 	}
 	if m := inferMarketFromSnapshot(snap); m != "" {

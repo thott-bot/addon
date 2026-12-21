@@ -562,3 +562,43 @@ func TestLocalUIOAuthCallbackDoesNotLeakTokenAndChecksHost(t *testing.T) {
 		t.Fatalf("callback leaked token or redirected on bogus state: code=%d loc=%q", rec2.Code, rec2.Header().Get("Location"))
 	}
 }
+
+func TestUploadRawAcceptsEmptyLuaTablesFromWoWSerializeJSON(t *testing.T) {
+	acct := &accountStore{
+		path:  filepath.Join(t.TempDir(), "account.json"),
+		token: &accountToken{AccessToken: "tok_test"},
+	}
+	var uploadedBody string
+	s := newSyncer(acct, nil)
+	s.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		gz, err := gzip.NewReader(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gz.Close()
+		b, err := io.ReadAll(gz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		uploadedBody = string(b)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ok":true}`))}, nil
+	})}
+
+	// WoW's C_EncodingUtil.SerializeJSON encodes empty Lua tables {} as JSON "{}".
+	raw := []byte(`{"v":1,"key":"us:forever:hi hat","at":1790000100,"region":"us","realm":"Forever","name":"Hi Hat","level":45,"money":12345,"equipped":[{"slot":16,"id":19019,"bonus":{}}],"bags":[{"id":3860,"count":20}],"bank":{},"mail":{"money":0,"items":{}},"auctions":null,"quests":{},"skills":{},"recipes":{},"lockouts":{}}`)
+	s.uploadRaw(context.Background(), raw)
+	if uploadedBody == "" {
+		t.Fatal("uploadRaw dropped snapshot containing empty Lua {} tables")
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(uploadedBody), &decoded); err != nil {
+		t.Fatalf("uploaded JSON invalid: %v", err)
+	}
+	// Opened-empty bank must serialize as JSON array [], while unopened auctions stays null.
+	if arr, ok := decoded["bank"].([]any); !ok || len(arr) != 0 {
+		t.Fatalf("expected opened-empty bank as [], got %#v", decoded["bank"])
+	}
+	if decoded["auctions"] != nil {
+		t.Fatalf("expected unopened auctions as null, got %#v", decoded["auctions"])
+	}
+}

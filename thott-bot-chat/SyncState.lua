@@ -5,13 +5,17 @@ T.SyncState = SyncState
 
 local REGIONS = { "us", "kr", "eu", "tw", "cn" }
 local PUSH_DEBOUNCE = 20
+local CONTAINER_DEBOUNCE = 0.1
+local BAG_PUSH_DELAY = 30
 
 local bankOpen = false
 local mailOpen = false
+local ahOpen = false
 local dirty = false
 local pushWanted = false
 local trailing = false
 local containerPending = false
+local bagPushPending = false
 local lastPushAt = 0
 local lastPushedUnix = nil
 local lastPushedHash = nil
@@ -142,22 +146,61 @@ local function scanBag(bag, out)
     end
 end
 
+local function equippedBagCount()
+    return NUM_TOTAL_EQUIPPED_BAG_SLOTS
+        or ((NUM_BAG_SLOTS or 4) + (NUM_REAGENTBAG_SLOTS or 0))
+end
+
 local function captureBags()
-    local out = {}
-    for bag = 0, (NUM_BAG_SLOTS or 4) do
-        scanBag(bag, out)
+    local out, seen = {}, {}
+    local function add(bag)
+        if type(bag) == "number" and not seen[bag] then
+            seen[bag] = true
+            scanBag(bag, out)
+        end
+    end
+    for bag = 0, equippedBagCount() do
+        add(bag)
+    end
+    local reagentBag = Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag
+    if reagentBag then
+        add(reagentBag)
     end
     return out
 end
 
 local function captureBank()
-    local out = {}
-    local bankBag = (Enum and Enum.BagIndex and Enum.BagIndex.Bank) or -1
-    scanBag(bankBag, out)
-    local bagSlots = NUM_BAG_SLOTS or 4
-    local bankBags = NUM_BANKBAGSLOTS or 6
-    for bag = bagSlots + 1, bagSlots + bankBags do
-        scanBag(bag, out)
+    local out, seen = {}, {}
+    local function add(bag)
+        if type(bag) == "number" and not seen[bag] then
+            seen[bag] = true
+            scanBag(bag, out)
+        end
+    end
+    local usedTabs = false
+    if C_Bank and C_Bank.FetchPurchasedBankTabIDs and Enum and Enum.BankType and Enum.BankType.Character ~= nil then
+        local ok, tabIDs = pcall(C_Bank.FetchPurchasedBankTabIDs, Enum.BankType.Character)
+        if ok and type(tabIDs) == "table" and #tabIDs > 0 then
+            usedTabs = true
+            for _, bag in ipairs(tabIDs) do
+                add(bag)
+            end
+        end
+    end
+    if not usedTabs then
+        local bagIndex = Enum and Enum.BagIndex
+        add((bagIndex and bagIndex.Bank) or -1)
+        local firstBankBag = (bagIndex and bagIndex.BankBag_1) or (equippedBagCount() + 1)
+        if bagIndex and bagIndex.ReagentBag and firstBankBag <= bagIndex.ReagentBag then
+            firstBankBag = bagIndex.ReagentBag + 1
+        end
+        local bankBags = NUM_BANKBAGSLOTS or 6
+        for bag = firstBankBag, firstBankBag + bankBags - 1 do
+            add(bag)
+        end
+        if bagIndex and bagIndex.Reagentbank then
+            add(bagIndex.Reagentbank)
+        end
     end
     return out
 end
@@ -278,22 +321,32 @@ local function captureMail()
         local items = {}
         for i = 1, count do
             local _, _, _, _, money, cod = GetInboxHeaderInfo(i)
-            if money and money > 0 and (cod or 0) == 0 then
+            local isCod = (cod or 0) > 0
+            if money and money > 0 and not isCod then
                 gold = gold + money
             end
-            for slot = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
-                local link = GetInboxItemLink and GetInboxItemLink(i, slot)
-                if link then
-                    local parsed = parseLink(link)
-                    local _, _, _, qty = GetInboxItem and GetInboxItem(i, slot)
-                    if parsed then
-                        items[#items + 1] = {
-                            id = parsed.id,
-                            count = qty or 1,
-                            enchant = parsed.enchant,
-                            suffix = parsed.suffix,
-                            bonus = parsed.bonus,
-                        }
+            if not isCod then
+                for slot = 1, (ATTACHMENTS_MAX_RECEIVE or 16) do
+                    local link = GetInboxItemLink and GetInboxItemLink(i, slot)
+                    if link then
+                        local parsed = parseLink(link)
+                        local qty = 1
+                        if GetInboxItem then
+                            local _, second, third, fourth = GetInboxItem(i, slot)
+                            local stack = type(second) == "string" and third or fourth
+                            if type(stack) == "number" and stack > 0 then
+                                qty = stack
+                            end
+                        end
+                        if parsed then
+                            items[#items + 1] = {
+                                id = parsed.id,
+                                count = qty,
+                                enchant = parsed.enchant,
+                                suffix = parsed.suffix,
+                                bonus = parsed.bonus,
+                            }
+                        end
                     end
                 end
             end
@@ -301,6 +354,23 @@ local function captureMail()
         return { money = gold, items = items }
     end)
     return ok and out or nil
+end
+
+local function auctionTimeBand(info)
+    if type(info.timeLeft) == "number" and info.timeLeft >= 0 and info.timeLeft <= 4 then
+        return info.timeLeft
+    end
+    local secs = info.timeLeftSeconds
+    if type(secs) ~= "number" or secs <= 0 then
+        return 0
+    elseif secs <= 1800 then
+        return 1
+    elseif secs <= 7200 then
+        return 2
+    elseif secs <= 43200 then
+        return 3
+    end
+    return 4
 end
 
 local function captureAuctions()
@@ -315,22 +385,24 @@ local function captureAuctions()
                         count = info.quantity or 1,
                         buyout = info.buyoutAmount or 0,
                         bid = info.bidAmount or 0,
-                        timeLeft = info.timeLeftSeconds or 0,
+                        timeLeft = auctionTimeBand(info),
                     }
                 end
             end
             return list
         end
         if GetNumAuctionItems and GetAuctionItemInfo then
-            local _, total = GetNumAuctionItems("owner")
-            for i = 1, (total or 0) do
+            local batch = GetNumAuctionItems("owner")
+            for i = 1, (batch or 0) do
                 local _, _, count, _, _, _, _, minBid, _, buyout, bid, _, _, _, _, saleStatus, itemID = GetAuctionItemInfo("owner", i)
                 if itemID and saleStatus == 0 then
+                    local band = GetAuctionItemTimeLeft and GetAuctionItemTimeLeft("owner", i) or 0
                     list[#list + 1] = {
                         id = itemID,
                         count = count or 1,
                         buyout = buyout or 0,
                         bid = (bid and bid > 0) and bid or (minBid or 0),
+                        timeLeft = band,
                     }
                 end
             end
@@ -341,10 +413,28 @@ local function captureAuctions()
     return ok and out or nil
 end
 
+local function sameStringList(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" or #a ~= #b then
+        return false
+    end
+    for i = 1, #a do
+        if a[i] ~= b[i] then
+            return false
+        end
+    end
+    return true
+end
+
 local function captureOpenRecipes(store)
     store.recipes = store.recipes or {}
+    local changed = false
     if C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetBaseProfessionInfo then
         pcall(function()
+            if (C_TradeSkillUI.IsTradeSkillLinked and C_TradeSkillUI.IsTradeSkillLinked())
+                or (C_TradeSkillUI.IsTradeSkillGuild and C_TradeSkillUI.IsTradeSkillGuild())
+                or (C_TradeSkillUI.IsNPCCrafting and C_TradeSkillUI.IsNPCCrafting()) then
+                return
+            end
             local prof = C_TradeSkillUI.GetBaseProfessionInfo()
             if not prof or not prof.professionName or prof.professionName == "" then
                 return
@@ -356,14 +446,18 @@ local function captureOpenRecipes(store)
                     list[#list + 1] = info.name
                 end
             end
-            if #list > 0 then
+            if #list > 0 and not sameStringList(store.recipes[prof.professionName], list) then
                 store.recipes[prof.professionName] = list
+                changed = true
             end
         end)
-        return
+        return changed
     end
     if GetTradeSkillLine and GetNumTradeSkills and GetTradeSkillInfo then
         pcall(function()
+            if IsTradeSkillLinked and IsTradeSkillLinked() then
+                return
+            end
             local prof = GetTradeSkillLine()
             if not prof or prof == "" or prof == "UNKNOWN" then
                 return
@@ -375,29 +469,109 @@ local function captureOpenRecipes(store)
                     list[#list + 1] = name
                 end
             end
-            if #list > 0 then
+            if #list > 0 and not sameStringList(store.recipes[prof], list) then
                 store.recipes[prof] = list
+                changed = true
             end
         end)
     end
+    return changed
+end
+
+local function hashMix(h, value)
+    return (h * 33 + (value or 0)) % 2147483647
+end
+
+local function hashStr(h, text)
+    if type(text) ~= "string" then
+        return h
+    end
+    for i = 1, #text do
+        h = (h * 33 + text:byte(i)) % 2147483647
+    end
+    return h
+end
+
+local function hashItems(h, items)
+    for _, item in ipairs(items or {}) do
+        h = hashMix(h, item.id)
+        h = hashMix(h, item.slot or 0)
+        h = hashMix(h, item.count or 1)
+        h = hashMix(h, item.enchant or 0)
+        h = hashMix(h, item.suffix or 0)
+        for _, b in ipairs(item.bonus or {}) do
+            h = hashMix(h, b)
+        end
+    end
+    return h
 end
 
 local function fingerprint(entry)
-    local eq, bag, bank = #entry.equipped, #entry.bags, #(entry.bank or {})
-    local mailItems = entry.mail and #(entry.mail.items or {}) or 0
+    local hasBank = entry.bank ~= nil and 1 or 0
+    local hasMail = entry.mail ~= nil and 1 or 0
+    local hasAuc = entry.auctions ~= nil and 1 or 0
     local mailMoney = entry.mail and (entry.mail.money or 0) or 0
-    local auc = #(entry.auctions or {})
-    local sum = (entry.money or 0) + (entry.level or 0) * 17 + eq * 31 + bag * 53 + bank * 71 + #entry.quests * 97 + mailItems * 113 + mailMoney + auc * 131
-    for _, item in ipairs(entry.equipped) do
-        sum = sum + item.id + (item.enchant or 0) * 3 + (item.suffix or 0) * 7
+    local h = 5381
+    h = hashMix(h, entry.level or 0)
+    h = hashMix(h, entry.money or 0)
+    h = hashMix(h, #entry.equipped)
+    h = hashMix(h, #entry.bags)
+    h = hashMix(h, hasBank)
+    h = hashMix(h, #(entry.bank or {}))
+    h = hashMix(h, hasMail)
+    h = hashMix(h, mailMoney)
+    h = hashMix(h, entry.mail and #(entry.mail.items or {}) or 0)
+    h = hashMix(h, hasAuc)
+    h = hashMix(h, #(entry.auctions or {}))
+    h = hashMix(h, #entry.quests)
+    h = hashMix(h, #(entry.lockouts or {}))
+    h = hashItems(h, entry.equipped)
+    h = hashItems(h, entry.bags)
+    h = hashItems(h, entry.bank)
+    if entry.mail then
+        h = hashItems(h, entry.mail.items)
     end
-    for _, item in ipairs(entry.bags) do
-        sum = sum + item.id * (item.count or 1)
+    for _, auc in ipairs(entry.auctions or {}) do
+        h = hashMix(h, auc.id)
+        h = hashMix(h, auc.count or 1)
+        h = hashMix(h, auc.buyout or 0)
+        h = hashMix(h, auc.bid or 0)
     end
-    for _, item in ipairs(entry.bank or {}) do
-        sum = sum + item.id * (item.count or 1) * 5
+    for _, tal in ipairs(entry.talents or {}) do
+        h = hashMix(h, tal.spellId or 0)
+        h = hashMix(h, tal.rank or 1)
     end
-    return string.format("%s|%d|%d|%d|%d|%s|%s", entry.key, entry.level or 0, entry.money or 0, sum, #(entry.lockouts or {}), entry.bind or "", entry.zone or "")
+    for _, q in ipairs(entry.quests or {}) do
+        h = hashMix(h, q.id or 0)
+        h = hashMix(h, q.complete and 1 or 0)
+        for _, obj in ipairs(q.objectives or {}) do
+            h = hashMix(h, obj.have or 0)
+            h = hashMix(h, obj.need or 0)
+        end
+    end
+    for _, l in ipairs(entry.lockouts or {}) do
+        h = hashStr(h, l.name)
+        h = hashMix(h, l.progress or 0)
+        h = hashMix(h, l.total or 0)
+        h = hashMix(h, l.resetAt or 0)
+    end
+    for _, sk in ipairs(entry.skills or {}) do
+        h = hashStr(h, sk.name)
+        h = hashMix(h, sk.rank or 0)
+        h = hashMix(h, sk.max or 0)
+    end
+    for _, cur in ipairs(entry.currencies or {}) do
+        h = hashStr(h, cur.name)
+        h = hashMix(h, cur.count or 0)
+    end
+    local recipeProfs, recipeCount = 0, 0
+    for _, list in pairs(entry.recipes or {}) do
+        recipeProfs = recipeProfs + 1
+        recipeCount = recipeCount + #list
+    end
+    h = hashMix(h, recipeProfs)
+    h = hashMix(h, recipeCount)
+    return string.format("%s|%d|%d|%d|%d%d%d|%s|%s", entry.key, entry.level or 0, entry.money or 0, h, hasBank, hasMail, hasAuc, entry.bind or "", entry.zone or "")
 end
 
 function SyncState.Capture(includeBank)
@@ -501,20 +675,43 @@ function SyncState.PushNow(force)
     return false
 end
 
+local containerDirty = false
+
 local function scheduleContainerCapture()
+    if InCombatLockdown and InCombatLockdown() then
+        dirty = true
+        return
+    end
     if containerPending then
+        containerDirty = true
+        return
+    end
+    SyncState.Capture(bankOpen)
+    if C_Timer and C_Timer.After then
+        containerPending = true
+        containerDirty = false
+        C_Timer.After(CONTAINER_DEBOUNCE, function()
+            containerPending = false
+            if containerDirty then
+                containerDirty = false
+                if (bankOpen or mailOpen) and not (InCombatLockdown and InCombatLockdown()) then
+                    SyncState.Capture(bankOpen)
+                end
+            end
+        end)
+    end
+end
+
+local function scheduleBagPush()
+    if bagPushPending then
         return
     end
     if C_Timer and C_Timer.After then
-        containerPending = true
-        C_Timer.After(1, function()
-            containerPending = false
-            if (bankOpen or mailOpen) and not (InCombatLockdown and InCombatLockdown()) then
-                SyncState.Capture(bankOpen)
-            end
+        bagPushPending = true
+        C_Timer.After(BAG_PUSH_DELAY, function()
+            bagPushPending = false
+            SyncState.PushNow(false)
         end)
-    elseif not (InCombatLockdown and InCombatLockdown()) then
-        SyncState.Capture(bankOpen)
     end
 end
 
@@ -528,9 +725,21 @@ local function onEvent(_, event)
             SyncState.Capture(true)
         end
         return
-    elseif event == "PLAYERBANKSLOTS_CHANGED" then
+    elseif event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED" or event == "BANK_TABS_CHANGED" then
         if bankOpen then
             scheduleContainerCapture()
+        end
+        return
+    elseif event == "BAG_UPDATE_DELAYED" then
+        if bankOpen then
+            scheduleContainerCapture()
+        elseif not mailOpen then
+            scheduleBagPush()
+        end
+        return
+    elseif event == "PLAYER_MONEY" then
+        if not bankOpen and not mailOpen then
+            scheduleBagPush()
         end
         return
     elseif event == "BANKFRAME_CLOSED" then
@@ -556,6 +765,19 @@ local function onEvent(_, event)
             SyncState.PushNow(false)
         end
         return
+    elseif event == "AUCTION_HOUSE_SHOW" then
+        ahOpen = true
+        if C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions and C_Timer and C_Timer.After then
+            C_Timer.After(1, function()
+                if ahOpen and C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions then
+                    pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+                end
+            end)
+        end
+        return
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        ahOpen = false
+        return
     elseif event == "OWNED_AUCTIONS_UPDATED" or event == "AUCTION_OWNED_LIST_UPDATE" then
         local key = characterKey()
         local list = captureAuctions()
@@ -567,12 +789,14 @@ local function onEvent(_, event)
             SyncState.PushNow(false)
         end
         return
-    elseif event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" then
+    elseif event == "TRADE_SKILL_SHOW" or event == "CRAFT_SHOW" or event == "TRADE_SKILL_DATA_SOURCE_CHANGED" or event == "TRADE_SKILL_LIST_UPDATE" then
         local key = characterKey()
         if key then
             thott_bot_chat_sync = thott_bot_chat_sync or {}
             thott_bot_chat_sync[key] = thott_bot_chat_sync[key] or {}
-            captureOpenRecipes(thott_bot_chat_sync[key])
+            if captureOpenRecipes(thott_bot_chat_sync[key]) then
+                SyncState.PushNow(false)
+            end
         end
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
@@ -584,7 +808,18 @@ local function onEvent(_, event)
             SyncState.Capture(bankOpen)
         end
         return
-    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_ENTERING_WORLD" then
+    elseif event == "PLAYER_LEVEL_UP" then
+        if C_Timer and C_Timer.After then
+            C_Timer.After(1, function()
+                SyncState.PushNow(false)
+            end)
+        else
+            SyncState.PushNow(false)
+        end
+        return
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_ENTERING_WORLD"
+        or event == "CHARACTER_POINTS_CHANGED" or event == "TRAIT_CONFIG_UPDATED"
+        or event == "ACTIVE_COMBAT_CONFIG_CHANGED" or event == "UPDATE_INSTANCE_INFO" then
         if InCombatLockdown and InCombatLockdown() then
             dirty, pushWanted = true, true
         else
@@ -600,17 +835,30 @@ function SyncState.Init()
     for _, ev in ipairs({
         "PLAYER_ENTERING_WORLD",
         "PLAYER_LOGOUT",
+        "PLAYER_LEVEL_UP",
+        "CHARACTER_POINTS_CHANGED",
+        "TRAIT_CONFIG_UPDATED",
+        "ACTIVE_COMBAT_CONFIG_CHANGED",
+        "UPDATE_INSTANCE_INFO",
         "PLAYER_EQUIPMENT_CHANGED",
+        "BAG_UPDATE_DELAYED",
+        "PLAYER_MONEY",
         "BANKFRAME_OPENED",
         "BANKFRAME_CLOSED",
         "PLAYERBANKSLOTS_CHANGED",
+        "PLAYERBANKBAGSLOTS_CHANGED",
+        "BANK_TABS_CHANGED",
         "MAIL_SHOW",
         "MAIL_INBOX_UPDATE",
         "MAIL_CLOSED",
+        "AUCTION_HOUSE_SHOW",
+        "AUCTION_HOUSE_CLOSED",
         "OWNED_AUCTIONS_UPDATED",
         "AUCTION_OWNED_LIST_UPDATE",
         "TRADE_SKILL_SHOW",
         "CRAFT_SHOW",
+        "TRADE_SKILL_DATA_SOURCE_CHANGED",
+        "TRADE_SKILL_LIST_UPDATE",
         "PLAYER_REGEN_ENABLED",
     }) do
         pcall(frame.RegisterEvent, frame, ev)

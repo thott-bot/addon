@@ -213,18 +213,18 @@ jobs:
         run: |
           sha256sum thott.bot-macOS.dmg thott.bot-macOS.zip thott.bot-Windows.zip thott.bot-chat-macOS.zip thott.bot-chat-Windows.zip thott-bot-chat-addon.zip > SHA256SUMS
           cat > RELEASE_NOTES.md <<'NOTES'
-          ## What's New in thott.bot
+          ## What's Fixed in thott.bot 2.0.1
 
-          - **Live Character Sync:** Syncs your equipped gear, talents, bags, bank, mailbox, active auctions, gold, quests, professions, and raid lockouts while you play so ChatGPT, Claude, or any connected AI sees your live character without waiting for logouts.
-          - **Live Auction House Tooltips:** Hover any item for buyout price, stack total, listed count, 24h/7d price history, vendor-beats-AH alerts, and disenchant value across every WoW Forever auction house with zero manual scanning.
-          - **Any ACP-Compatible AI CLI (Optional In-Game Chat):** Turn on In-Game Chat (`/tb`) to chat with Codex, Claude Code, Hermes, Gemini, Copilot, OpenCode, Goose, Kiro, Cline, Droid, or any ACP-compatible CLI with zero screen reading, zero memory reading, and zero `/reload`.
-          - **Speed, Stability & Polish:** Rebuilt companion app UI, native Apple-signed and notarized macOS `.dmg`, faster sync and price refreshes, cleaner tooltips with native coin icons, and mid-thread model/effort switching.
+          - **Reagent Bag & Bank Sync:** Bag sync now includes WoW Forever's dedicated Reagent Bag slot, and bank sync starts at the first bank bag (and supports character bank tabs) without mixing in the Reagent Bag or skipping the last bank bag.
+          - **Live In-Game Sync Reliability:** Fixed an issue where the desktop app quietly skipped live in-game snapshots for characters with empty sections (such as no raid lockouts). Bag changes now auto-sync after a short quiet delay, and bank/mailbox edits save immediately before closing the window.
+          - **Mail, Auctions, Recipes & Lockouts:** Fixed stacked mail attachment counts, skipped unaccepted C.O.D. mail attachments, queried owned auctions when opening the Auction House, stopped linked chat professions from overwriting your own recipes, and added triggers for raid lockouts, level-ups, and talent changes.
+          - **Tooltip Stack Prices:** Chat links and gear-compare tooltips no longer multiply prices by a stack hovered in your bags.
 
           ### Install & Upgrade
+          - **Existing thott.bot users:** Your app updates to this release automatically.
           - **macOS (Apple-signed & notarized):** Open `thott.bot-macOS.dmg` and drag `thott.bot` to Applications.
           - **Windows:** Unzip `thott.bot-Windows.zip` and open `thott.bot.exe`.
           - **CurseForge / Standalone Addon:** `thott-bot-chat-addon.zip`.
-          - **Existing `thott.bot chat` users:** Your app updates to this release automatically.
           NOTES
           gh release create "$GITHUB_REF_NAME" thott.bot-macOS.dmg thott.bot-macOS.zip thott.bot-Windows.zip thott.bot-chat-macOS.zip thott.bot-chat-Windows.zip thott-bot-chat-addon.zip SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --title "thott.bot ${GITHUB_REF_NAME#v}" \
