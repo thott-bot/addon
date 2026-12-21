@@ -72,6 +72,7 @@ jobs:
   macos:
     needs: check
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -152,11 +153,11 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "thott.bot chat.app"
             make_dmg
             codesign --force --timestamp --keychain "$KEYCHAIN_PATH" -s "$MACOS_SIGN_IDENTITY" thott.bot-macOS.dmg
-            xcrun notarytool submit thott.bot-macOS.dmg --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun notarytool submit thott.bot-macOS.dmg --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 15m
             xcrun stapler staple "thott.bot.app"
             xcrun stapler staple thott.bot-macOS.dmg
             ditto -c -k --keepParent "thott.bot chat.app" thott.bot-chat-macOS.zip
-            xcrun notarytool submit thott.bot-chat-macOS.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+            xcrun notarytool submit thott.bot-chat-macOS.zip --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 15m
             xcrun stapler staple "thott.bot chat.app"
             spctl --assess --type execute -vv "thott.bot.app"
             rm -f "$RUNNER_TEMP/cert.p12"
@@ -229,3 +230,45 @@ jobs:
           gh release create "$GITHUB_REF_NAME" thott.bot-macOS.dmg thott.bot-macOS.zip thott.bot-Windows.zip thott.bot-chat-macOS.zip thott.bot-chat-Windows.zip thott-bot-chat-addon.zip SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --title "thott.bot ${GITHUB_REF_NAME#v}" \
             --notes-file RELEASE_NOTES.md
+      - name: Publish to CurseForge
+        working-directory: dist
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          if [ -z "${CF_API_KEY:-}" ]; then
+            echo "CF_API_KEY not set; skipping CurseForge upload."
+            exit 0
+          fi
+          VERSION="${GITHUB_REF_NAME#v}"
+          TOC="$(unzip -p thott-bot-chat-addon.zip thott-bot-chat/thott-bot-chat.toc)"
+          PROJECT_ID="$(printf '%s\n' "$TOC" | awk -F': ' '/^## X-Curse-Project-ID:/ {gsub(/\r/, "", $2); print $2; exit}')"
+          INTERFACES="$(printf '%s\n' "$TOC" | awk -F': ' '/^## Interface:/ {gsub(/\r/, "", $2); print $2; exit}')"
+          if [ -z "$PROJECT_ID" ] || [ -z "$INTERFACES" ]; then
+            echo "Missing X-Curse-Project-ID or Interface in thott-bot-chat.toc" >&2
+            exit 1
+          fi
+          curl -fsSL -H "X-Api-Token: $CF_API_KEY" https://wow.curseforge.com/api/game/versions -o versions.json
+          python3 - "$VERSION" "$INTERFACES" <<'PY'
+          import json, sys
+          version, interfaces = sys.argv[1], [s.strip() for s in sys.argv[2].split(",") if s.strip()]
+          versions = json.load(open("versions.json"))
+          ids = sorted({v["id"] for v in versions if str(v.get("apiVersion", "")) in interfaces})
+          if not ids:
+              raise SystemExit(f"No CurseForge game version IDs matched Interface: {interfaces}")
+          meta = {
+              "changelog": open("RELEASE_NOTES.md").read(),
+              "changelogType": "markdown",
+              "displayName": f"thott.bot {version}",
+              "gameVersions": ids,
+              "releaseType": "release",
+          }
+          json.dump(meta, open("curseforge-meta.json", "w"))
+          print(f"CurseForge metadata ready for v{version}, gameVersions={ids}")
+          PY
+          curl -fsS -X POST "https://wow.curseforge.com/api/projects/${PROJECT_ID}/upload-file" \
+            -H "X-Api-Token: $CF_API_KEY" \
+            -F "metadata=<curseforge-meta.json" \
+            -F "file=@thott-bot-chat-addon.zip" \
+            -o curseforge-resp.json
+          cat curseforge-resp.json
+          echo ""
