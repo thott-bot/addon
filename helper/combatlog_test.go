@@ -948,11 +948,15 @@ func TestCombatLogReconcileFailedConfigWriteRetriesAndReloadClearsCorrectly(t *t
 	a.reconcileCombatLog(wow, false)
 	a.onWowStartedCombatLog(wow)
 
-	// Make addon dir read-only so writeCombatLogConfig fails.
-	if err := os.Chmod(addonDir, 0o500); err != nil {
+	// Replace CombatLogConfig.lua with a directory so writeCombatLogConfig fails on Unix and Windows alike.
+	cfgPath := filepath.Join(addonDir, "CombatLogConfig.lua")
+	if err := os.Remove(cfgPath); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Chmod(addonDir, 0o755)
+	if err := os.Mkdir(cfgPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(cfgPath)
 
 	a.mu.Lock()
 	a.settings.CombatLogSync = &on
@@ -967,8 +971,8 @@ func TestCombatLogReconcileFailedConfigWriteRetriesAndReloadClearsCorrectly(t *t
 		t.Fatalf("failed write should not commit cfgActive or combatLogReload: cfgActive=%v reload=%v", cfgActive, reload)
 	}
 
-	// Restore write permission -> next reconcile retries and succeeds.
-	if err := os.Chmod(addonDir, 0o755); err != nil {
+	// Remove blocking directory -> next reconcile retries and succeeds.
+	if err := os.Remove(cfgPath); err != nil {
 		t.Fatal(err)
 	}
 	a.reconcileCombatLog(wow, true)
@@ -976,7 +980,7 @@ func TestCombatLogReconcileFailedConfigWriteRetriesAndReloadClearsCorrectly(t *t
 	cfgActive, reload = a.combatLogCfgActive, a.combatLogReload
 	a.mu.Unlock()
 	if !cfgActive || !reload {
-		t.Fatalf("retry after chmod should commit cfgActive and set combatLogReload: cfgActive=%v reload=%v", cfgActive, reload)
+		t.Fatalf("retry after unblocking should commit cfgActive and set combatLogReload: cfgActive=%v reload=%v", cfgActive, reload)
 	}
 
 	// Returning to the state WoW started with (false) clears combatLogReload immediately.
