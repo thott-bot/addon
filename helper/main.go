@@ -834,10 +834,12 @@ func (a *app) startCombatLogWatcherLocked(dir string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var flushOnStop atomic.Bool
 	done := make(chan struct{})
+	ready := make(chan struct{})
 	go func() {
-		a.combatLogs.watch(ctx, dir, &flushOnStop)
+		a.combatLogs.watch(ctx, dir, &flushOnStop, ready)
 		close(done)
 	}()
+	<-ready
 	a.mu.Lock()
 	a.combatLogWatchDir = dir
 	a.stopCombatLogs = func(flush bool) {

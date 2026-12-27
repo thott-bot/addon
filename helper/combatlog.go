@@ -1400,12 +1400,15 @@ func (c *combatLogSyncer) runUploader(ctx context.Context) {
 	}
 }
 
-func (c *combatLogSyncer) watch(ctx context.Context, wowDir string, flushOnStop *atomic.Bool) {
+func (c *combatLogSyncer) watch(ctx context.Context, wowDir string, flushOnStop *atomic.Bool, ready chan<- struct{}) {
 	t := &combatLogTail{
 		logsDir:      filepath.Join(wowDir, "Logs"),
 		onLogVersion: c.onLogVersion,
 	}
 	t.read(c.clock())
+	if ready != nil {
+		close(ready)
+	}
 	c.refreshDirStats(wowDir, true)
 	tick := time.NewTicker(combatLogPoll)
 	defer tick.Stop()
