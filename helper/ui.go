@@ -48,6 +48,12 @@ type uiStatus struct {
 	RunWithWoW          bool                     `json:"runWithWoW"`
 	RunWithWoWAvailable bool                     `json:"runWithWoWAvailable"`
 	InGameChat      bool                     `json:"inGameChat"`
+	CombatLogSync      bool                     `json:"combatLogSync"`
+	CombatLogReload    bool                     `json:"combatLogReload,omitempty"`
+	LastCombatLog      *syncedCombatLogSummary  `json:"lastCombatLog,omitempty"`
+	CombatLogError     string                   `json:"combatLogError,omitempty"`
+	CombatLogDirBytes  int64                    `json:"combatLogDirBytes,omitempty"`
+	CombatLogFileCount int                      `json:"combatLogFileCount,omitempty"`
 	ChatStatus      string                   `json:"chatStatus,omitempty"`
 	ChatThreads     int                      `json:"chatThreads,omitempty"`
 	ChatProblem     string                   `json:"chatProblem,omitempty"`
@@ -232,8 +238,9 @@ func (u *localUI) handler() http.Handler {
 			return
 		}
 		var body struct {
-			RunWithWoW *bool `json:"runWithWoW"`
-			InGameChat *bool `json:"inGameChat"`
+			RunWithWoW    *bool `json:"runWithWoW"`
+			InGameChat    *bool `json:"inGameChat"`
+			CombatLogSync *bool `json:"combatLogSync"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -244,6 +251,9 @@ func (u *localUI) handler() http.Handler {
 		}
 		if body.InGameChat != nil {
 			u.app.setInGameChat(*body.InGameChat)
+		}
+		if body.CombatLogSync != nil {
+			u.app.setCombatLogSync(*body.CombatLogSync)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(u.app.uiStatus())

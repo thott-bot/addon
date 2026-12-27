@@ -1,7 +1,7 @@
 -- Fakes the WoW API that the addon uses. Widgets keep their state. Timers fire on a game clock that only wow.Run
 -- moves, one frame per call. The fake lays out only a frame with one anchor on UIParent. Text size is approximate: 6
 -- units per character, 13 per line.
-local wow = { now = 1790968020, timers = {}, sent = {}, chat = {}, loaded = {}, texts = {}, addons = {}, bits = {}, payload = nil, sounds = {}, log = {} }
+local wow = { now = 1790968020, timers = {}, sent = {}, chat = {}, loaded = {}, texts = {}, addons = {}, bits = {}, payload = nil, sounds = {}, log = {}, inInstance = false, instanceType = "none", loggingCombat = false, cvars = {} }
 
 local Widget = {}
 Widget.__index = function(_, key)
@@ -172,6 +172,29 @@ function ScrollingEdit_OnCursorChanged() end
 function ScrollingEdit_OnUpdate() end
 function IsShiftKeyDown() return false end
 C_UI = { Reload = function() end }
+function ReloadUI() end
+function hooksecurefunc(target, name, hook)
+    if type(target) == "string" then
+        hook, name, target = name, target, _G
+    end
+    local orig = target[name]
+    target[name] = function(...)
+        local r1, r2, r3, r4 = orig(...)
+        hook(...)
+        return r1, r2, r3, r4
+    end
+end
+C_CVar = {
+    GetCVar = function(name) return wow.cvars[name] end,
+    SetCVar = function(name, value) wow.cvars[name] = tostring(value) end,
+}
+function IsInInstance() return wow.inInstance, wow.instanceType end
+function LoggingCombat(enable)
+    if enable ~= nil then
+        wow.loggingCombat = enable and true or false
+    end
+    return wow.loggingCombat
+end
 
 function strtrim(text) return (tostring(text):gsub("^%s+", ""):gsub("%s+$", "")) end
 function strsplit(delimiter, text, limit)

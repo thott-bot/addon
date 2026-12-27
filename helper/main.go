@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"fyne.io/systray"
@@ -74,13 +76,30 @@ func main() {
 		a.publish()
 	})
 	a.prices = newPriceSyncer(a.account, s.Market, a.saveMarket)
+	a.combatLogs = newCombatLogSyncer(a.account, a.publish)
+	a.combatLogs.onUploaded = a.clearCombatLogReload
+	a.combatLogs.onLogVersion = a.clearCombatLogReload
+	a.combatLogs.setPendingDir(filepath.Join(configDir(), "pending-logs"), a.combatLogActive())
 	a.account.onSignOut = func() {
 		a.syncer.reset()
 		a.prices.reset()
+		a.syncCombatLog(false, true)
+		a.publish()
 	}
 	a.syncer.onMarket = a.prices.setMarket
+	a.syncer.onSavedVarsWritten = a.onSavedVarsWritten
 	a.ui = newLocalUI(a)
 	go a.prices.run(ctx)
+	uploadCtx, cancelUpload := context.WithCancel(context.Background())
+	uploadDone := make(chan struct{})
+	go func() {
+		a.combatLogs.runUploader(uploadCtx)
+		close(uploadDone)
+	}()
+	a.stopCombatUpload = func() {
+		cancelUpload()
+		<-uploadDone
+	}
 	if a.account.signedIn() {
 		go a.syncer.checkStatus(ctx)
 	}
@@ -111,14 +130,25 @@ type app struct {
 	wowDir      string
 	running     bool
 	restart     bool
-	sess        *session
-	stopSess    func()
-	stopSync    func()
-	stopLogSync func()
-	account     *accountStore
-	syncer      *syncer
-	prices      *priceSyncer
-	ui          *localUI
+	sess             *session
+	stopSess         func()
+	stopSync         func()
+	stopLogSync      func()
+	combatLogWatchMu      sync.Mutex
+	stopCombatLogs        func(bool)
+	combatLogWatchDir     string
+	stopCombatUpload      func()
+	combatLogCfgActive    bool
+	combatLogCfgKnown     bool
+	combatLogCfgWrittenAt time.Time
+	combatLogWoWState     bool
+	combatLogReload       bool
+	combatLogDrain        time.Duration
+	account          *accountStore
+	syncer         *syncer
+	prices         *priceSyncer
+	combatLogs     *combatLogSyncer
+	ui             *localUI
 	problem     string
 	folderErr   string
 	findAgent   func(string) string
@@ -187,6 +217,7 @@ func (a *app) poll() {
 		if a.prices != nil {
 			a.prices.setWowDir(dir)
 		}
+		a.reconcileCombatLog(dir, false)
 	}
 	running := wowRunning(dir)
 	a.mu.Lock()
@@ -208,10 +239,12 @@ func (a *app) poll() {
 		} else {
 			a.startLogSync(dir)
 		}
+		a.onWowStartedCombatLog(dir)
 	case !running && was:
 		logf("World of Warcraft exited")
 		a.stopSession()
 		a.stopLogSyncWatcher()
+		a.onWowExitedCombatLog()
 		if a.syncer != nil {
 			go a.syncer.scanSavedVariables(a.ctx, dir)
 		}
@@ -223,6 +256,9 @@ func (a *app) poll() {
 		quitWithWoW := autostartSupported && a.settings.RunWithWoW
 		a.mu.Unlock()
 		if quitWithWoW {
+			if a.combatLogs != nil {
+				a.combatLogs.drain(a.combatLogDrainTimeout())
+			}
 			logf("Quitting because Run with WoW is on")
 			a.installUpdate(false)
 			a.exit()
@@ -230,6 +266,9 @@ func (a *app) poll() {
 	}
 	if dir != "" && a.chatEnabled(dir) {
 		a.refreshCLIStatusIfStale()
+	}
+	if dir != "" {
+		a.reconcileCombatLog(dir, running)
 	}
 	a.publish()
 }
@@ -248,7 +287,7 @@ func (a *app) refreshCLIStatus() {
 	find := a.agentFinder()
 	problem := ""
 	if find("codex") == "" && find("claude") == "" && !anyACPInstalled(find) {
-		problem = "No supported CLI found. Install the Codex CLI, the Claude Code CLI or another supported CLI (such as Gemini CLI, Copilot CLI or OpenCode) to use in-game chat."
+		problem = "No AI CLI found. Install the Codex CLI, Claude Code CLI, or another compatible AI CLI."
 	}
 	a.mu.Lock()
 	changed := !a.cliChecked || a.cliProblem != problem
@@ -270,6 +309,228 @@ func (a *app) refreshCLIStatusIfStale() {
 	a.cliCheckAt = time.Now()
 	a.mu.Unlock()
 	go a.refreshCLIStatus()
+}
+
+func (a *app) combatLogEnabled() bool {
+	a.mu.Lock()
+	choice := a.settings.CombatLogSync
+	a.mu.Unlock()
+	if choice != nil {
+		return *choice
+	}
+	return false
+}
+
+func (a *app) combatLogActive() bool {
+	return a.combatLogEnabled() && a.account != nil && a.account.signedIn()
+}
+
+func (a *app) combatLogDrainTimeout() time.Duration {
+	if a.combatLogDrain > 0 {
+		return a.combatLogDrain
+	}
+	return combatLogDrainTimeout
+}
+
+func (a *app) clearCombatLogReload() {
+	a.mu.Lock()
+	changed := a.combatLogReload || a.combatLogWoWState != a.combatLogCfgActive
+	a.combatLogReload = false
+	a.combatLogWoWState = a.combatLogCfgActive
+	a.mu.Unlock()
+	if changed {
+		a.publish()
+	}
+}
+
+func (a *app) onSavedVarsWritten(at time.Time) {
+	a.mu.Lock()
+	cleared := a.running && a.combatLogReload && at.After(a.combatLogCfgWrittenAt)
+	if cleared {
+		a.combatLogReload = false
+		a.combatLogWoWState = a.combatLogCfgActive
+	}
+	a.mu.Unlock()
+	if cleared {
+		a.publish()
+	}
+}
+
+func (a *app) onWowStartedCombatLog(dir string) {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.mu.Lock()
+	if a.wowDir != dir {
+		a.mu.Unlock()
+		return
+	}
+	a.combatLogWoWState = a.combatLogCfgActive
+	a.combatLogReload = false
+	a.mu.Unlock()
+	if a.combatLogActive() && dir != "" {
+		a.startCombatLogWatcherLocked(dir)
+	}
+}
+
+func (a *app) onWowExitedCombatLog() {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.stopCombatLogWatcherLocked(true)
+	a.mu.Lock()
+	a.combatLogReload = false
+	a.combatLogWoWState = a.combatLogCfgActive
+	a.mu.Unlock()
+}
+
+func (a *app) syncCombatLog(flushOnStop, resetSyncer bool) {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.mu.Lock()
+	dir, running := a.wowDir, a.running
+	a.mu.Unlock()
+	a.syncCombatLogLocked(dir, running, flushOnStop, resetSyncer)
+}
+
+func (a *app) syncCombatLogAfterInstall(dir string) {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.mu.Lock()
+	if a.wowDir != dir {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	want := a.combatLogActive()
+	if err := writeCombatLogConfig(dir, want); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			logf("Couldn't write CombatLogConfig.lua: %v", err)
+		}
+		return
+	}
+	a.mu.Lock()
+	if a.wowDir != dir {
+		a.mu.Unlock()
+		return
+	}
+	a.combatLogCfgActive = want
+	a.combatLogCfgKnown = true
+	a.combatLogCfgWrittenAt = time.Now()
+	if !a.running {
+		a.combatLogWoWState = want
+		a.combatLogReload = false
+	} else {
+		a.combatLogReload = want != a.combatLogWoWState
+	}
+	a.mu.Unlock()
+}
+
+// reconcileCombatLog keeps CombatLogConfig.lua and the folder watcher aligned with both
+// the Combat Logs switch and current sign-in state.
+func (a *app) reconcileCombatLog(dir string, running bool) {
+	if dir == "" {
+		return
+	}
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.mu.Lock()
+	if a.wowDir != dir {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	a.syncCombatLogLocked(dir, running, false, false)
+}
+
+func (a *app) syncCombatLogLocked(dir string, running bool, flushOnStop bool, resetSyncer bool) {
+	want := a.combatLogActive()
+	if resetSyncer {
+		a.stopCombatLogWatcherLocked(flushOnStop)
+		if a.combatLogs != nil {
+			a.combatLogs.reset()
+			a.combatLogs.clearDirStats()
+		}
+	}
+
+	a.mu.Lock()
+	cfgActive, cfgKnown := a.combatLogCfgActive, a.combatLogCfgKnown
+	a.mu.Unlock()
+
+	stateChanged := !cfgKnown || want != cfgActive
+	if dir != "" && stateChanged {
+		if err := writeCombatLogConfig(dir, want); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				logf("Couldn't write CombatLogConfig.lua: %v", err)
+			}
+		} else {
+			a.mu.Lock()
+			a.combatLogCfgActive = want
+			a.combatLogCfgKnown = true
+			a.combatLogCfgWrittenAt = time.Now()
+			if !running {
+				a.combatLogWoWState = want
+				a.combatLogReload = false
+			} else {
+				a.combatLogReload = want != a.combatLogWoWState
+			}
+			a.mu.Unlock()
+		}
+	} else if dir == "" && !want {
+		a.mu.Lock()
+		a.combatLogCfgActive = false
+		a.combatLogReload = false
+		a.mu.Unlock()
+	}
+
+	if want {
+		if dir != "" {
+			if running {
+				a.mu.Lock()
+				watching := a.stopCombatLogs != nil && a.combatLogWatchDir == dir
+				a.mu.Unlock()
+				if !watching {
+					a.startCombatLogWatcherLocked(dir)
+				}
+			} else {
+				a.stopCombatLogWatcherLocked(true)
+				if a.combatLogs != nil {
+					if stateChanged {
+						go a.combatLogs.refreshDirStats(dir, true)
+					} else if a.combatLogs.dirStatsDue() {
+						go a.combatLogs.refreshDirStats(dir, false)
+					}
+				}
+			}
+		}
+	} else {
+		a.stopCombatLogWatcherLocked(flushOnStop)
+		if a.combatLogs != nil && !resetSyncer {
+			if stateChanged || a.combatLogs.hasPending() {
+				a.combatLogs.clearPending()
+			}
+			b, cnt := a.combatLogs.dirStats()
+			if stateChanged || b != 0 || cnt != 0 {
+				a.combatLogs.clearDirStats()
+			}
+		}
+	}
+}
+
+func (a *app) setCombatLogSync(on bool) {
+	a.mu.Lock()
+	prev := a.settings.CombatLogSync
+	a.settings.CombatLogSync = &on
+	s := a.settings
+	a.mu.Unlock()
+	if err := saveSettings(s); err != nil {
+		logf("Couldn't save Combat logs setting: %v", err)
+		a.mu.Lock()
+		a.settings.CombatLogSync = prev
+		a.mu.Unlock()
+		a.publish()
+		return
+	}
+	a.syncCombatLog(false, false)
+	a.publish()
 }
 
 func (a *app) chatEnabled(dir string) bool {
@@ -343,6 +604,20 @@ func (a *app) uiStatus() uiStatus {
 	if a.prices != nil {
 		pricesMarket, pricesAsOf, pricesErr = a.prices.status()
 	}
+	var lastCombatLog *syncedCombatLogSummary
+	combatLogErr := ""
+	var combatLogDirBytes int64
+	combatLogFileCount := 0
+	combatLogSync := a.combatLogEnabled()
+	a.mu.Lock()
+	combatLogReload := a.combatLogReload && a.running
+	a.mu.Unlock()
+	if a.combatLogs != nil {
+		lastCombatLog, _, combatLogErr = a.combatLogs.status()
+		if combatLogSync && v.signedIn {
+			combatLogDirBytes, combatLogFileCount = a.combatLogs.dirStats()
+		}
+	}
 	inGameChat := dir != "" && a.chatEnabled(dir)
 	addonConnected := false
 	chatStatus, chatProblem := "", ""
@@ -356,12 +631,12 @@ func (a *app) uiStatus() uiStatus {
 		}
 		if sv.codex == "missing" && !sv.claude && !sv.acp {
 			if sv.claudeInstalled {
-				chatProblem = "The Claude Code CLI isn't signed in. Open your terminal and sign in to the Claude Code CLI to use in-game chat."
+				chatProblem = "Sign in to the Claude Code CLI in your terminal."
 			} else {
-				chatProblem = "No supported CLI found. Install the Codex CLI, the Claude Code CLI or another supported CLI (such as Gemini CLI, Copilot CLI or OpenCode) to use in-game chat."
+				chatProblem = "No AI CLI found. Install the Codex CLI, Claude Code CLI, or another compatible AI CLI."
 			}
 		} else if sv.codex == "signed-out" && !sv.claude && !sv.acp {
-			chatProblem = "The Codex CLI isn't signed in. Open your terminal and sign in to the Codex CLI to use in-game chat."
+			chatProblem = "Sign in to the Codex CLI in your terminal."
 		}
 	} else if inGameChat {
 		chatProblem = cliProblem
@@ -387,6 +662,12 @@ func (a *app) uiStatus() uiStatus {
 		RunWithWoW:          v.runWithWoW,
 		RunWithWoWAvailable: autostartSupported,
 		InGameChat:      inGameChat,
+		CombatLogSync:      combatLogSync,
+		CombatLogReload:    combatLogReload,
+		LastCombatLog:      lastCombatLog,
+		CombatLogError:     combatLogErr,
+		CombatLogDirBytes:  combatLogDirBytes,
+		CombatLogFileCount: combatLogFileCount,
 		ChatStatus:      chatStatus,
 		ChatThreads:     chatThreads,
 		ChatProblem:     chatProblem,
@@ -422,13 +703,16 @@ func (a *app) install(dir string) {
 	for _, d := range done {
 		logf("Setup: %s", d)
 	}
-	if err == nil && a.prices != nil {
-		a.prices.setWowDir(dir)
-		// Only wipe the ETag and force an immediate price download when PricesData.lua is missing or still the empty stub.
-		pricesPath := filepath.Join(addOnsDir(dir), "thott-bot-chat", "PricesData.lua")
-		if info, statErr := os.Stat(pricesPath); statErr != nil || info.IsDir() || info.Size() <= 120 {
-			a.prices.resetETag()
+	if err == nil {
+		if a.prices != nil {
+			a.prices.setWowDir(dir)
+			// Only wipe the ETag and force an immediate price download when PricesData.lua is missing or still the empty stub.
+			pricesPath := filepath.Join(addOnsDir(dir), "thott-bot-chat", "PricesData.lua")
+			if info, statErr := os.Stat(pricesPath); statErr != nil || info.IsDir() || info.Size() <= 120 {
+				a.prices.resetETag()
+			}
 		}
+		a.syncCombatLogAfterInstall(dir)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -536,6 +820,51 @@ func (a *app) stopLogSyncWatcher() {
 	}
 }
 
+func (a *app) startCombatLogWatcher(dir string) {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.startCombatLogWatcherLocked(dir)
+}
+
+func (a *app) startCombatLogWatcherLocked(dir string) {
+	if a.combatLogs == nil {
+		return
+	}
+	a.stopCombatLogWatcherLocked(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	var flushOnStop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		a.combatLogs.watch(ctx, dir, &flushOnStop)
+		close(done)
+	}()
+	a.mu.Lock()
+	a.combatLogWatchDir = dir
+	a.stopCombatLogs = func(flush bool) {
+		flushOnStop.Store(flush)
+		cancel()
+		<-done
+	}
+	a.mu.Unlock()
+}
+
+func (a *app) stopCombatLogWatcher(flush bool) {
+	a.combatLogWatchMu.Lock()
+	defer a.combatLogWatchMu.Unlock()
+	a.stopCombatLogWatcherLocked(flush)
+}
+
+func (a *app) stopCombatLogWatcherLocked(flush bool) {
+	a.mu.Lock()
+	stop := a.stopCombatLogs
+	a.stopCombatLogs = nil
+	a.combatLogWatchDir = ""
+	a.mu.Unlock()
+	if stop != nil {
+		stop(flush)
+	}
+}
+
 func (a *app) signIn() {
 	if a.ui != nil {
 		a.ui.openSignIn()
@@ -544,7 +873,7 @@ func (a *app) signIn() {
 
 func (a *app) afterSignIn() {
 	a.mu.Lock()
-	dir := a.wowDir
+	dir, running := a.wowDir, a.running
 	a.mu.Unlock()
 	if a.syncer != nil {
 		baseCtx := a.ctx
@@ -566,6 +895,9 @@ func (a *app) afterSignIn() {
 	}
 	if a.prices != nil {
 		a.prices.trigger()
+	}
+	if dir != "" {
+		a.reconcileCombatLog(dir, running)
 	}
 	a.publish()
 }
@@ -745,10 +1077,20 @@ func (a *app) chooseFolder() {
 	a.stopSyncWatcher()
 	a.stopLogSyncWatcher()
 	a.leaveRestart()
+	a.combatLogWatchMu.Lock()
+	a.stopCombatLogWatcherLocked(true)
+	if a.combatLogs != nil {
+		a.combatLogs.clearDirStats()
+	}
 	a.mu.Lock()
-	a.settings.WowDir, a.wowDir, a.running, a.restart, a.problem, a.folderErr = dir, "", false, false, "", ""
+	oldDir := a.wowDir
+	a.settings.WowDir, a.wowDir, a.running, a.restart, a.combatLogCfgActive, a.combatLogCfgKnown, a.combatLogCfgWrittenAt, a.combatLogWoWState, a.combatLogReload, a.problem, a.folderErr = dir, "", false, false, false, false, time.Time{}, false, false, "", ""
 	s := a.settings
 	a.mu.Unlock()
+	if oldDir != "" && oldDir != dir {
+		_ = writeCombatLogConfig(oldDir, false)
+	}
+	a.combatLogWatchMu.Unlock()
 	if err := saveSettings(s); err != nil {
 		logf("Couldn't save settings: %v", err)
 	}
@@ -768,8 +1110,23 @@ func (a *app) requestQuit() {
 
 func (a *app) shutdown() {
 	logf("Quitting")
-	a.cancel()
-	<-a.loopDone
+	if a.cancel != nil {
+		a.cancel()
+	}
+	if a.loopDone != nil {
+		<-a.loopDone
+	}
+	a.stopCombatLogWatcher(true)
+	if a.combatLogs != nil {
+		a.combatLogs.drain(a.combatLogDrainTimeout())
+	}
+	a.mu.Lock()
+	stopUpload := a.stopCombatUpload
+	a.stopCombatUpload = nil
+	a.mu.Unlock()
+	if stopUpload != nil {
+		stopUpload()
+	}
 	a.stopSession()
 	a.stopSyncWatcher()
 	a.stopLogSyncWatcher()

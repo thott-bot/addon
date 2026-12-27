@@ -77,7 +77,7 @@ func addonCurrent(addOns string) bool {
 	complete := true
 	fs.WalkDir(chat.Addon, "thott-bot-chat", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			if path == "thott-bot-chat/PricesData.lua" {
+			if path == "thott-bot-chat/PricesData.lua" || path == "thott-bot-chat/CombatLogConfig.lua" {
 				return nil
 			}
 			want, _ := fs.ReadFile(chat.Addon, path)
@@ -271,6 +271,9 @@ func copyAddon(addOns string) error {
 	}
 	if prevPrices, err := os.ReadFile(filepath.Join(target, "PricesData.lua")); err == nil && len(prevPrices) > 120 {
 		_ = os.WriteFile(filepath.Join(tmp, "PricesData.lua"), prevPrices, 0o644)
+	}
+	if prevLogCfg, err := os.ReadFile(filepath.Join(target, "CombatLogConfig.lua")); err == nil && len(prevLogCfg) > 0 {
+		_ = os.WriteFile(filepath.Join(tmp, "CombatLogConfig.lua"), prevLogCfg, 0o644)
 	}
 	if err := os.Rename(target, old); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		os.RemoveAll(tmp)

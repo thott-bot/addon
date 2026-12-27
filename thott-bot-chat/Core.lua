@@ -68,6 +68,9 @@ events:SetScript("OnEvent", function(self, event, name)
         if T.SyncState then
             T.SyncState.Init()
         end
+        if T.CombatLog then
+            T.CombatLog.Init()
+        end
         if T.Prices then
             T.Prices.Init()
         end
@@ -81,7 +84,8 @@ SLASH_THOTT_BOT_CHAT1 = "/thott.bot"
 SLASH_THOTT_BOT_CHAT2 = "/tb"
 SLASH_THOTT_BOT_CHAT3 = "/thott"
 SlashCmdList.THOTT_BOT_CHAT = function(msg)
-    if strtrim(msg or ""):lower() == "sync" and T.SyncState then
+    local cmd = strtrim(msg or ""):lower()
+    if cmd == "sync" and T.SyncState then
         local pushed = T.SyncState.PushNow(true)
         DEFAULT_CHAT_FRAME:AddMessage(pushed and "thott.bot: Character synced." or "thott.bot: Character saved for sync on logout or reload.")
         return

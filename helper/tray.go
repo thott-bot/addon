@@ -40,7 +40,7 @@ func (a *app) trayReady() {
 	var runWith *systray.MenuItem
 	if autostartSupported {
 		systray.AddSeparator()
-		runWith = systray.AddMenuItemCheckbox("Run with WoW", "Starts the thott.bot app when WoW Forever opens and quits when it closes", a.view().runWithWoW)
+		runWith = systray.AddMenuItemCheckbox("Run with WoW", "Starts and quits with WoW Forever", a.view().runWithWoW)
 	}
 	choose := systray.AddMenuItem("Choose WoW Folder…", "")
 	choose.Hide()

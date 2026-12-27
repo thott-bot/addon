@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: thott.bot
-## Notes: Live character sync, hourly auction prices and optional in-game AI chat for thott.bot.
+## Notes: Live character sync, hourly auction prices, automatic combat logs and optional in-game AI chat for thott.bot.
 ## Author: thott.bot
-## Version: 2.0.1
+## Version: 2.1.0
 ## Category: Auction & Economy
 ## X-Website: https://thott.bot/addon
 ## X-Category: Auction & Economy
@@ -21,6 +21,8 @@ Kit.lua
 Store.lua
 Transport.lua
 SyncState.lua
+CombatLogConfig.lua
+CombatLog.lua
 PricesData.lua
 Prices.lua
 Sync.lua

@@ -7,7 +7,7 @@
 
 # thott.bot
 
-**Live character sync, live auction prices and optional in-game AI chat for World of Warcraft: Forever.**
+**Live character sync, live auction prices, automatic combat logs and optional in-game AI chat for World of Warcraft: Forever.**
 
 [![Latest release](https://img.shields.io/github/v/release/thott-bot/addon?label=release&style=flat-square&labelColor=15161c&color=9db8ff)](https://github.com/thott-bot/addon/releases/latest)
 [![CurseForge](https://img.shields.io/badge/CurseForge-thott.bot-f16436?style=flat-square&labelColor=15161c)](https://www.curseforge.com/wow/addons/thott-bot)
@@ -22,12 +22,13 @@
 
 ---
 
-The thott.bot app and addon connect World of Warcraft: Forever to thott.bot while you play. Keep your characters synced live, see live auction house prices right on your item tooltips, and optionally chat with your AI inside the game without leaving Azeroth.
+The thott.bot app and addon connect World of Warcraft: Forever to thott.bot while you play. Keep your characters synced live, see live auction house prices right on your item tooltips, optionally auto-sync dungeon and raid combat logs for 3D/4D fight replays, and chat with your AI inside the game without leaving Azeroth.
 
 ## What It Does
 
 - **Live Character Sync:** Syncs your equipped gear, talents, bags, bank, mail, active auctions, gold, quests, professions and raid lockouts to thott.bot as you play, so your AI knows what you actually have right now instead of waiting for Blizzard's Armory logout update.
 - **Live Auction House Prices:** Adds buyout price, stack total, listed count, 24h or 7d price history, vendor checks and disenchant value directly to in-game item tooltips across every WoW Forever auction house, refreshed automatically without scanning.
+- **Automatic Combat Logs (Optional):** Turn on **Combat Logs** in the thott.bot app to record dungeon and raid pulls automatically and sync them to [thott.bot/logs](https://thott.bot/logs) for 3D fight replays and AI raid analysis. Your `WoW/Logs/` folder stays strictly read-only — the app never deletes or modifies your log files, and the addon never stops logging started by you or another addon.
 - **In-Game Chat (Optional):** Turn on **In-Game Chat** in the thott.bot app to talk to Codex, Claude Code, Hermes, Gemini, Copilot, OpenCode, or any ACP-compatible AI CLI from inside WoW with `/tb`. No `/reload` after every message, no screen reading, and no memory reading.
 
 ## How It Works
@@ -40,7 +41,7 @@ A lightweight background app sits in your Mac menu bar or Windows system tray an
 
 ## Better with thott.bot
 
-Connect the [thott.bot MCP](https://thott.bot/ai) to ChatGPT, Claude, Codex, Claude Code or any MCP-compatible AI so every answer about WoW Forever stays current to the minute, with every build, hotfix, blue post, auction price and WoWSims combat sim straight from the game's files.
+Connect the [thott.bot MCP](https://thott.bot/ai) to ChatGPT, Claude, Codex, Claude Code or any MCP-compatible AI so every answer about WoW Forever stays current to the minute, with every build, hotfix, blue post, auction price, WoWSims combat sim and 3D combat log replay straight from the game's files.
 
 To connect the Claude Code CLI:
 
@@ -89,7 +90,7 @@ No. In-game chat is completely optional and starts off. Live auction house toolt
 <details>
 <summary><b>What does my AI see from the game?</b></summary>
 
-When you sign in to thott.bot, the addon syncs your character's gear, bags, bank, mail, active auctions, gold, quests, professions and lockouts to your account. When using In-Game Chat, live **Game Details** (Target, Game Windows, Buffs and Debuffs, Lua Errors) all start off; **Preview** in game shows exactly what goes with each message.
+When you sign in to thott.bot, the addon syncs your character's gear, bags, bank, mail, active auctions, gold, quests, professions and lockouts to your account. If you turn on **Combat Logs**, dungeon and raid boss pulls also sync to your account (off by default; `WoW/Logs/` is strictly read-only). When using In-Game Chat, live **Game Details** (Target, Game Windows, Buffs and Debuffs, Lua Errors) all start off; **Preview** in game shows exactly what goes with each message.
 
 </details>
 <details>

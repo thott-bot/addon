@@ -12,11 +12,12 @@ import (
 )
 
 type settings struct {
-	WowDir       string `json:"wowDir"`
-	RunWithWoW   bool   `json:"runWithWoW"`
-	InGameChat   *bool  `json:"inGameChat,omitempty"`
-	Market       string `json:"market,omitempty"`
-	DeclinedMove bool   `json:"declinedMove,omitempty"`
+	WowDir        string `json:"wowDir"`
+	RunWithWoW    bool   `json:"runWithWoW"`
+	InGameChat    *bool  `json:"inGameChat,omitempty"`
+	CombatLogSync *bool  `json:"combatLogSync,omitempty"`
+	Market        string `json:"market,omitempty"`
+	DeclinedMove  bool   `json:"declinedMove,omitempty"`
 }
 
 func configDir() string {

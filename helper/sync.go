@@ -207,7 +207,7 @@ type battlenetUIState struct {
 
 const (
 	battlenetPatience = 30 * time.Second
-	offlineMessage    = "The thott.bot app can't reach thott.bot right now. Sync and price updates will resume once it reconnects."
+	offlineMessage    = "Can't reach thott.bot right now. Retrying automatically."
 )
 
 var battlenetProblemMessages = map[string]string{
@@ -217,16 +217,17 @@ var battlenetProblemMessages = map[string]string{
 	"busy":          "thott.bot couldn't link Battle.net. If your account is being deleted, finish that first.",
 	"wrong_account": "This browser is signed in to a different thott.bot account. Sign out on thott.bot, then try again.",
 	"expired":       "That Battle.net sign-in timed out. Try again.",
-	"no_characters": "Battle.net linked, with no WoW Forever characters thott.bot can read.",
+	"no_characters": "Battle.net linked, but no WoW Forever characters found.",
 }
 
 type syncer struct {
-	account  *accountStore
-	endpoint string
-	client   *http.Client
-	now      func() time.Time
-	onChange func()
-	onMarket func(market string, authoritative bool)
+	account            *accountStore
+	endpoint           string
+	client             *http.Client
+	now                func() time.Time
+	onChange           func()
+	onMarket           func(market string, authoritative bool)
+	onSavedVarsWritten func(at time.Time)
 
 	mu           sync.Mutex
 	uploadMu     sync.Mutex
@@ -753,6 +754,10 @@ func (s *syncer) watchSavedVariables(ctx context.Context, wowDir string) {
 				return
 			}
 			if filepath.Base(ev.Name) == "thott-bot-chat.lua" && (ev.Has(fsnotify.Write) || ev.Has(fsnotify.Create) || ev.Has(fsnotify.Rename)) {
+				at := time.Now()
+				if s.onSavedVarsWritten != nil {
+					s.onSavedVarsWritten(at)
+				}
 				// Let WoW finish flushing the SavedVariables file before reading.
 				time.Sleep(150 * time.Millisecond)
 				s.scanSavedVariables(ctx, wowDir)
@@ -847,10 +852,10 @@ func (s *syncer) upload(ctx context.Context, snap syncSnapshot, interactive bool
 				s.retryAttempt++
 			}
 			s.mu.Unlock()
-			s.setErr("Couldn't sync right now. thott.bot will try again automatically.")
+			s.setErr("Couldn't sync right now. Retrying automatically.")
 			return
 		}
-		s.setErr("Couldn't sync character data. Make sure the thott.bot app is up to date.")
+		s.setErr("Couldn't sync characters. Check for an app update.")
 		return
 	}
 	recheckStatus := false

@@ -1220,4 +1220,85 @@ C_Container = savedCContainer
 NUM_TOTAL_EQUIPPED_BAG_SLOTS, NUM_REAGENTBAG_SLOTS, NUM_BANKBAGSLOTS, Enum.BagIndex = savedNumTotal, savedNumReagent, savedNumBank, savedBagIndex
 end)()
 
+-- CombatLog auto-recording, ownership, C_CVar, and logout vs reload behavior
+;(function()
+    local savedAuto = thott_bot_auto_combat_log
+    local savedCCVar, savedGetCVar, savedSetCVar = C_CVar, GetCVar, SetCVar
+
+    -- Off by default: entering a raid does not start logging.
+    thott_bot_auto_combat_log = false
+    wow.inInstance, wow.instanceType, wow.loggingCombat = true, "raid", false
+    wow.cvars.advancedCombatLogging = "0"
+    wow.Event("PLAYER_ENTERING_WORLD", true)
+    check("combat log stays off in a raid when auto-recording is disabled", not wow.loggingCombat and not T.settings._combatLogStarted)
+
+    -- Enabled: entering a dungeon turns on advancedCombatLogging via C_CVar and starts logging.
+    thott_bot_auto_combat_log = true
+    wow.inInstance, wow.instanceType = true, "party"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("entering a dungeon with auto-recording on enables advancedCombatLogging via C_CVar and starts logging",
+        wow.loggingCombat and T.settings._combatLogStarted and wow.cvars.advancedCombatLogging == "1")
+
+    -- Leaving to open world stops addon-started logging.
+    wow.inInstance, wow.instanceType = false, "none"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("leaving a dungeon stops addon-started combat logging", not wow.loggingCombat and not T.settings._combatLogStarted)
+
+    -- Non-PvE instance (battleground) does not start logging.
+    wow.inInstance, wow.instanceType = true, "pvp"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("entering a battleground does not start combat logging", not wow.loggingCombat and not T.settings._combatLogStarted)
+
+    -- Manual /combatlog is never stopped when leaving an instance or logging out.
+    wow.loggingCombat = true
+    wow.inInstance, wow.instanceType = true, "raid"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("manual combat logging is not claimed by the addon", wow.loggingCombat and not T.settings._combatLogStarted)
+    wow.inInstance, wow.instanceType = false, "none"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("leaving a raid does not stop manual combat logging", wow.loggingCombat)
+    wow.Event("PLAYER_LOGOUT")
+    check("logging out does not stop manual combat logging", wow.loggingCombat)
+    wow.loggingCombat = false
+
+    -- Logging out to character select from an instance stops addon-started logging so alts in open world do not leak.
+    wow.inInstance, wow.instanceType = true, "raid"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("entering a raid starts addon-owned logging", wow.loggingCombat and T.settings._combatLogStarted)
+    wow.Event("PLAYER_LOGOUT")
+    check("logging out without reloading stops addon-started combat logging", not wow.loggingCombat and not T.settings._combatLogStarted)
+
+    -- ReloadUI keeps logging active across reload; C_UI.Reload does the same.
+    wow.inInstance, wow.instanceType = true, "raid"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    ReloadUI()
+    wow.Event("PLAYER_LOGOUT")
+    check("ReloadUI preserves addon-started combat logging across PLAYER_LOGOUT", wow.loggingCombat and T.settings._combatLogStarted)
+    wow.Event("PLAYER_ENTERING_WORLD", false)
+    C_UI.Reload()
+    wow.Event("PLAYER_LOGOUT")
+    check("C_UI.Reload preserves addon-started combat logging across PLAYER_LOGOUT", wow.loggingCombat and T.settings._combatLogStarted)
+
+    -- Disabling auto-recording and reloading stops logging on PLAYER_ENTERING_WORLD.
+    thott_bot_auto_combat_log = false
+    wow.Event("PLAYER_ENTERING_WORLD", false)
+    check("reloading after turning auto-recording off stops addon-started logging", not wow.loggingCombat and not T.settings._combatLogStarted)
+
+    -- Fallback to global GetCVar/SetCVar when C_CVar is absent.
+    local legacyCVar = "0"
+    C_CVar = nil
+    GetCVar = function(name) return name == "advancedCombatLogging" and legacyCVar or nil end
+    SetCVar = function(name, val) if name == "advancedCombatLogging" then legacyCVar = tostring(val) end end
+    thott_bot_auto_combat_log = true
+    wow.inInstance, wow.instanceType = true, "party"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    check("falls back to global GetCVar and SetCVar when C_CVar is unavailable", legacyCVar == "1" and wow.loggingCombat)
+
+    -- Clean up test state.
+    wow.inInstance, wow.instanceType = false, "none"
+    wow.Event("ZONE_CHANGED_NEW_AREA")
+    C_CVar, GetCVar, SetCVar = savedCCVar, savedGetCVar, savedSetCVar
+    thott_bot_auto_combat_log = savedAuto
+end)()
+
 print(string.format("ok %d checks", passed))

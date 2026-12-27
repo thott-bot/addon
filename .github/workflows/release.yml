@@ -214,12 +214,11 @@ jobs:
         run: |
           sha256sum thott.bot-macOS.dmg thott.bot-macOS.zip thott.bot-Windows.zip thott.bot-chat-macOS.zip thott.bot-chat-Windows.zip thott-bot-chat-addon.zip > SHA256SUMS
           cat > RELEASE_NOTES.md <<'NOTES'
-          ## What's Fixed in thott.bot 2.0.1
+          ## What's New in thott.bot 2.1.0
 
-          - **Reagent Bag & Bank Sync:** Bag sync now includes WoW Forever's dedicated Reagent Bag slot, and bank sync starts at the first bank bag (and supports character bank tabs) without mixing in the Reagent Bag or skipping the last bank bag.
-          - **Live In-Game Sync Reliability:** Fixed an issue where the desktop app quietly skipped live in-game snapshots for characters with empty sections (such as no raid lockouts). Bag changes now auto-sync after a short quiet delay, and bank/mailbox edits save immediately before closing the window.
-          - **Mail, Auctions, Recipes & Lockouts:** Fixed stacked mail attachment counts, skipped unaccepted C.O.D. mail attachments, queried owned auctions when opening the Auction House, stopped linked chat professions from overwriting your own recipes, and added triggers for raid lockouts, level-ups, and talent changes.
-          - **Tooltip Stack Prices:** Chat links and gear-compare tooltips no longer multiply prices by a stack hovered in your bags.
+          - **Automatic Combat Logs (Opt-In):** Turn on **Combat Logs** in the thott.bot desktop app to automatically record WoW Forever dungeon and raid pulls and sync them to [thott.bot/logs](https://thott.bot/logs) for 3D fight replays, death recaps, and AI analysis.
+          - **Safe & Read-Only:** Your `WoW/Logs/` folder stays strictly read-only — the app never deletes, moves, or modifies your log files, and the in-game addon never turns off combat logging started by you or another addon.
+          - **Direct Link to Your Logs:** Added a quick link straight to your saved combat logs from the desktop app status page.
 
           ### Install & Upgrade
           - **Existing thott.bot users:** Your app updates to this release automatically.
