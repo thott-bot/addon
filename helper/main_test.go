@@ -107,7 +107,8 @@ func TestOutdatedAddonInRunningWoWAsksForARestart(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		close(done)
-		return &app{ctx: ctx, cancel: cancel, loopDone: done, wowDir: wow, exit: func() {}}
+		on := true
+		return &app{ctx: ctx, cancel: cancel, loopDone: done, wowDir: wow, settings: settings{InGameChat: &on}, exit: func() {}}
 	}
 
 	a := newApp()

@@ -103,7 +103,9 @@ func main() {
 	if a.account.signedIn() {
 		go a.syncer.checkStatus(ctx)
 	}
-	go a.refreshCLIStatus()
+	if s.InGameChat != nil && *s.InGameChat {
+		go a.refreshCLIStatus()
+	}
 	a.exit = a.requestQuit
 	os.Unsetenv(fromWatchEnv)
 	logf("thott.bot %s started (%s)", version, map[bool]string{true: "opened with WoW", false: "opened by hand"}[a.fromWatch])
@@ -252,6 +254,9 @@ func (a *app) poll() {
 		a.restart = false
 		a.mu.Unlock()
 		a.install(dir)
+		if !a.chatEnabled(dir) {
+			a.writeAppPayload(dir, "offline", offlineNote)
+		}
 		a.mu.Lock()
 		quitWithWoW := autostartSupported && a.settings.RunWithWoW
 		a.mu.Unlock()
@@ -533,14 +538,11 @@ func (a *app) setCombatLogSync(on bool) {
 	a.publish()
 }
 
-func (a *app) chatEnabled(dir string) bool {
+func (a *app) chatEnabled(_ string) bool {
 	a.mu.Lock()
 	choice := a.settings.InGameChat
 	a.mu.Unlock()
-	if choice != nil {
-		return *choice
-	}
-	return chatModeNeededWith(dir, a.agentFinder())
+	return choice != nil && *choice
 }
 
 func (a *app) setInGameChat(on bool) {

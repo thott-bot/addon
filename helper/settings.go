@@ -29,7 +29,7 @@ func configDir() string {
 }
 
 func loadSettings() settings {
-	s := settings{RunWithWoW: true}
+	s := settings{RunWithWoW: false}
 	path := filepath.Join(configDir(), "settings.json")
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -40,7 +40,7 @@ func loadSettings() settings {
 	}
 	if err != nil {
 		logf("Couldn't read %s, so thott.bot chat is using default settings: %v. Choosing a WoW folder or turning on Run with WoW saves new ones.", path, err)
-		return settings{RunWithWoW: true}
+		return settings{RunWithWoW: false}
 	}
 	return s
 }

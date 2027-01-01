@@ -2,7 +2,7 @@
 ## Title: thott.bot
 ## Notes: Live character sync, hourly auction prices, automatic combat logs and optional in-game AI chat for thott.bot.
 ## Author: thott.bot
-## Version: 2.1.0
+## Version: 2.1.1
 ## Category: Auction & Economy
 ## X-Website: https://thott.bot/addon
 ## X-Category: Auction & Economy

@@ -108,7 +108,7 @@ The thott.bot app and addon are 100% free and open source. Live character sync, 
 <details>
 <summary><b>What network access does the app use?</b></summary>
 
-The app listens on `127.0.0.1` (localhost only, protected by a random per-launch token) to show its setup and status page in your browser and receive sign-in callbacks. Outbound requests go only to `thott.bot` and `mcp.thott.bot` (for sign-in, character sync and live auction prices) and GitHub (to check for and download app updates). It never asks for Battle.net passwords or AI API keys, and never logs what you ask or what your AI answers.
+The app listens on `127.0.0.1` (localhost only, protected by a random per-launch token) to show its setup and status page in your browser and receive sign-in callbacks. Outbound requests go only to `thott.bot` and `mcp.thott.bot` (for sign-in, character sync and live auction prices) and GitHub (to check for and download app updates). It never asks for Battle.net passwords or AI API keys, and never sends your in-game chats to thott.bot.
 
 </details>
 <details>

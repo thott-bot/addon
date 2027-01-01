@@ -539,13 +539,13 @@ func TestIsTempProjectFiltersCodexDocsAndWindowsTemp(t *testing.T) {
 	}
 }
 
-func TestDefaultSettingsEnableRunWithWoWAndChatWhenCLIFound(t *testing.T) {
+func TestDefaultSettingsRequireOptInForRunWithWoWAndChat(t *testing.T) {
 	cfg := t.TempDir()
 	t.Setenv("HOME", cfg)
 	t.Setenv("XDG_CONFIG_HOME", cfg)
 	t.Setenv("APPDATA", cfg)
-	if s := loadSettings(); !s.RunWithWoW {
-		t.Fatal("expected RunWithWoW to default to true on fresh install")
+	if s := loadSettings(); s.RunWithWoW {
+		t.Fatal("expected RunWithWoW to default to false on fresh install")
 	}
 	a := &app{findAgent: func(name string) string {
 		if name == "codex" {
@@ -553,11 +553,12 @@ func TestDefaultSettingsEnableRunWithWoWAndChatWhenCLIFound(t *testing.T) {
 		}
 		return ""
 	}}
-	if !a.chatEnabled(t.TempDir()) {
-		t.Fatal("expected chatEnabled to default to true when a supported CLI is installed")
+	if a.chatEnabled(t.TempDir()) {
+		t.Fatal("expected chatEnabled to default to false even when a supported CLI is installed")
 	}
-	aNoCLI := &app{findAgent: func(string) string { return "" }}
-	if aNoCLI.chatEnabled(t.TempDir()) {
-		t.Fatal("expected chatEnabled to default to false when no CLI is installed")
+	on := true
+	a.settings.InGameChat = &on
+	if !a.chatEnabled(t.TempDir()) {
+		t.Fatal("expected chatEnabled to return true when explicitly opted in")
 	}
 }
